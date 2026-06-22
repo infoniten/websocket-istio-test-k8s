@@ -1,0 +1,43 @@
+spring:
+  application:
+    name: trade-websocket-api
+  threads:
+    virtual:
+      enabled: true
+  websocket:
+    session:
+      timeout: 60000 # 10 минут
+  data:
+    redis:
+      cluster:
+        nodes:
+        max-redirects: 5
+      username:
+      password:
+      timeout: 15000
+      lettuce:
+        pool:
+          enabled: true
+          max-active: 40
+          max-idle: 20
+          min-idle: 10
+          max-wait: 15s
+
+datasource:
+  driver-class-name: com.clickhouse.jdbc.ClickHouseDriver
+  url: jdbc:clickhouse://
+  username: default
+  password: password
+
+client:
+  ssl:
+    certificate: classpath:client.pem
+    private-key: classpath:client.key
+
+app:
+  clickhouse-scheduled-rate-millis: 1000
+  redis-cache-TTL-seconds: 3600 # 1 час (3600 секунд)
+  livebook-name: "livebook_FxSpotForwardTrade"
+  getLiveBookURL: "https://simulation-server-livebookkeeper-service-k8s.quantara-dev.delta.sbrf.ru/api/v1/livebook/all"
+  createLiveBookURL: "https://simulation-server-livebookkeeper-service-k8s.quantara-dev.delta.sbrf.ru/api/v1/livebook/create"
+  metaDataTreeURL: "https://object-repository-data-dictionary-service-k8s.quantara-dev.delta.sbrf.ru/api/data-dictionary/tree?className=ENTITY"
