@@ -18,9 +18,6 @@ public class V2StreamViewConfigToSqlConverter {
     // мы в классе V2ViewConfigValidator.java при поиске полей ищем в маке через fieldKey.toLowerCase
     // в самой маке из класса V2LiveBookSchema название ключей тоже в LowerCase
 
-    //TODO: Есть ситуация (баг) когда при группировках или пивотах поля группировки не присылают в columns
-    // В таком случае их нужно туда добавить
-
     private static final String TOTAL_COUNT_ALIAS = "totalCount";
     private static final String ARRAY_INDEX_ALIAS = "__arrayIndex";
 
@@ -152,6 +149,7 @@ public class V2StreamViewConfigToSqlConverter {
             SqlContext context
     ) {
         List<String> selectParts = new ArrayList<>();
+        Set<String> addedAliases = new LinkedHashSet<>();
 
         selectParts.add(
                 "count(*) OVER () AS " + dialect.quoteIdentifier(TOTAL_COUNT_ALIAS)
@@ -167,23 +165,27 @@ public class V2StreamViewConfigToSqlConverter {
             );
         }
 
-        if (!firstRowGroupColumns.isEmpty()) {
+        if (sqlHasGroupBy) {
+            // Добавляем колонки группировки
             for (JsonNode groupColumn : firstRowGroupColumns) {
+                String fieldKey = getFieldKey(groupColumn);
+                if (fieldKey != null) {
+                    addedAliases.add(fieldKey);
+                }
                 selectParts.add(groupExpression(validated, groupColumn, true, context));
             }
 
-            addAggregations(validated, selectParts, valueColumns, context);
+            // Добавляем агрегации
+            addAggregations(validated, selectParts, valueColumns, context, addedAliases);
+
+            // Добавляем обычные колонки, которые ещё не были добавлены через группировку/агрегацию
+            addColumnsToSelect(validated, selectParts, columns, context, addedAliases);
 
             return selectParts.isEmpty() ? "*" : String.join(", ", selectParts);
         }
 
-        if (hasGrouping) {
-            addColumnsToSelect(validated, selectParts, columns, context);
-
-            return selectParts.isEmpty() ? "*" : String.join(", ", selectParts);
-        }
-
-        addColumnsToSelect(validated, selectParts, columns, context);
+        // Без группировки — просто добавляем все запрошенные колонки
+        addColumnsToSelect(validated, selectParts, columns, context, addedAliases);
 
         return selectParts.isEmpty() ? "*" : String.join(", ", selectParts);
     }
@@ -192,14 +194,15 @@ public class V2StreamViewConfigToSqlConverter {
             V2ValidatedViewConfig validated,
             List<String> selectParts,
             ArrayNode columns,
-            SqlContext context
+            SqlContext context,
+            Set<String> addedAliases
     ) {
         if (columns == null || columns.isEmpty()) {
-            selectParts.add("*");
+            if (addedAliases.isEmpty()) {
+                selectParts.add("*");
+            }
             return;
         }
-
-        Set<String> addedAliases = new LinkedHashSet<>();
 
         for (JsonNode columnNode : columns) {
             String fieldKey = getFieldKey(columnNode);
@@ -208,11 +211,11 @@ public class V2StreamViewConfigToSqlConverter {
                 continue;
             }
 
+            // Дедупликация по requestKey (он же используется как SQL alias)
             V2SqlFieldRef field = validated.field(fieldKey);
+            String key = field.requestKey();
 
-            String alias = field.alias();
-
-            if (!addedAliases.add(alias)) {
+            if (!addedAliases.add(key)) {
                 continue;
             }
 
@@ -228,13 +231,12 @@ public class V2StreamViewConfigToSqlConverter {
             V2ValidatedViewConfig validated,
             List<String> selectParts,
             ArrayNode valueColumns,
-            SqlContext context
+            SqlContext context,
+            Set<String> addedAliases
     ) {
         if (valueColumns == null || valueColumns.isEmpty()) {
             return;
         }
-
-        Set<String> addedAliases = new LinkedHashSet<>();
 
         for (JsonNode valueColumn : valueColumns) {
             String fieldKey = getFieldKey(valueColumn);
@@ -245,10 +247,9 @@ public class V2StreamViewConfigToSqlConverter {
             }
 
             V2SqlFieldRef field = validated.field(fieldKey);
+            String key = field.requestKey();
 
-            String alias = field.alias();
-
-            if (!addedAliases.add(alias)) {
+            if (!addedAliases.add(key)) {
                 continue;
             }
 
@@ -824,8 +825,11 @@ public class V2StreamViewConfigToSqlConverter {
     ) {
         ArrayNode result = JsonNodeFactory.instance.arrayNode();
 
+        // Включаем все оставшиеся rowGroupColumns (после очистки от groupKeys)
         if (cleanGroupColumns != null && !cleanGroupColumns.isEmpty()) {
-            result.add(cleanGroupColumns.get(0).deepCopy());
+            for (JsonNode groupColumn : cleanGroupColumns) {
+                result.add(groupColumn.deepCopy());
+            }
         }
 
         if (pivotColumns != null && !pivotColumns.isEmpty()) {
